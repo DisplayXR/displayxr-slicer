@@ -55,6 +55,14 @@ BUDGET_BEHIND = 0.0042
 #: runtime (DXR_HostedDepth) and the Screen plane slider moves the glass.
 K_COMFORTABLE = 0.012
 
+#: Depth style in texture mode: "natural" = display rig (the 3D view is a window
+#: into the scene, 100 % = real proportions), "budget" = the eye separation
+#: fitted to BUDGET_FRONT / BUDGET_BEHIND. DXR_SLICER_RIG=budget starts with the
+#: old one. Each keeps its own Depth %; natural starts below full because bright
+#: bone on dark ghosts first.
+START_DEPTH = {"natural": 60.0, "budget": 100.0}
+START_RIG = "budget" if os.environ.get("DXR_SLICER_RIG", "").lower() == "budget" else "natural"
+
 
 class DisplayXR(ScriptedLoadableModule):
     def __init__(self, parent):
@@ -96,17 +104,26 @@ class DisplayXRWidget(ScriptedLoadableModuleWidget):
         self.depthSlider.decimals = 0
         self.depthSlider.suffix = " %"
         self.depthSlider.value = self.logic.depthPercent
-        self.depthSlider.setToolTip("Strength of the 3D effect, live. 100 % stays inside the panel's\n"
-                                    "low-ghosting range; more is stronger but ghosts more.")
+        self.depthSlider.setToolTip("Strength of the 3D effect, live. With natural depth, 100 % is the anatomy's\n"
+                                    "real proportions. Lower it if you see ghosting.")
         self.depthSlider.valueChanged.connect(self.logic.setDepthPercent)
         form.addRow("Depth:", self.depthSlider)
         steps = qt.QHBoxLayout()
         for label, delta in (("\u2212", -25), ("+", 25), ("Reset", None)):
             b = qt.QPushButton(label)
-            b.setToolTip("Depth in 25 % steps; Reset = 100 %, the comfortable default")
+            b.setToolTip("Depth in 25 % steps; Reset = the default")
             b.clicked.connect(lambda checked=False, d=delta: self.stepDepth(d))
             steps.addWidget(b)
         form.addRow("", steps)
+
+        self.naturalBox = qt.QCheckBox("Natural depth")
+        self.naturalBox.setChecked(self.logic.rigName == "natural")
+        self.naturalBox.setToolTip("On: the 3D view is a window into the scene, with real proportions at 100 %.\n"
+                                   "Off: the earlier, much shallower depth that stays inside a fixed budget.\n"
+                                   "Changes live.")
+        self.naturalBox.toggled.connect(self.onNatural)
+        form.addRow(self.naturalBox)
+        self.syncDepthSlider()
 
         self.planeSlider = ctk.ctkSliderWidget()
         self.planeSlider.minimum, self.planeSlider.maximum = -50, 100
@@ -223,8 +240,19 @@ class DisplayXRWidget(ScriptedLoadableModuleWidget):
         except Exception as e:
             self.usdLabel.setText(str(e))
 
+    def onNatural(self, on):
+        self.logic.setRig("natural" if on else "budget")
+        self.syncDepthSlider()
+
+    def syncDepthSlider(self):
+        """Range and value for the depth style: natural depth stops at 100 %."""
+        self.depthSlider.blockSignals(True)
+        self.depthSlider.maximum = 100 if self.logic.naturalDepth() else 200
+        self.depthSlider.value = self.logic.depthPercent
+        self.depthSlider.blockSignals(False)
+
     def stepDepth(self, delta):
-        v = 100 if delta is None else min(max(self.depthSlider.value + delta, self.depthSlider.minimum),
+        v = START_DEPTH[self.logic.rigName] if delta is None else min(max(self.depthSlider.value + delta, self.depthSlider.minimum),
                                           self.depthSlider.maximum)
         self.depthSlider.value = v
 
@@ -272,7 +300,11 @@ class DisplayXRLogic(ScriptedLoadableModuleLogic):
         ScriptedLoadableModuleLogic.__init__(self)
         self.active = False
         self.error = ""
-        self.depthPercent = 100.0  # live Depth slider, % of K_COMFORTABLE
+        # Natural depth is the host library's; the overlay mode only has the budget.
+        self.rigName = START_RIG if self.textureMode() else "budget"
+        self._rigDepth = dict(START_DEPTH)
+        self.depthPercent = self._rigDepth[self.rigName]  # live Depth slider
+        self._subjectFailed = False
         self.planePercent = 0.0    # live Screen plane slider: glass distance +/- %
         self._sentDepth = None
         self._lastNow = None
@@ -319,7 +351,9 @@ class DisplayXRLogic(ScriptedLoadableModuleLogic):
         if not self.active or not self.lastDepth:
             return f"Depth {self.depthPercent:.0f} %. Start 3D to see the depth of the current view."
         front, behind, pushed, glass = self.lastDepth
-        ok = -front <= BUDGET_FRONT * 1.05 and behind <= BUDGET_BEHIND * 1.05
+        limits = self.vp.depth_limits() if self.vp is not None else None
+        limitFront, limitBehind = limits or (BUDGET_FRONT, BUDGET_BEHIND)
+        ok = -front <= limitFront * 1.05 and behind <= limitBehind * 1.05
         txt = (f"In front of the screen: {-front * 100:.2f} %   Behind: {behind * 100:.2f} %\n"
                f"{'Comfortable' if ok else 'Strong'} depth · screen plane {glass:.0f} mm from the camera")
         if pushed > 0.5:
@@ -624,6 +658,7 @@ class DisplayXRLogic(ScriptedLoadableModuleLogic):
             self._notify()
             return
         self.vp = vp
+        vp.set_rig(self.rigName == "natural")
         vp.set_depth(self.depthPercent / 100.0)
         self.active = True
         self._vpChecks = 0
@@ -649,6 +684,36 @@ class DisplayXRLogic(ScriptedLoadableModuleLogic):
         self.lastDepth = None
         self._notify()
 
+    def naturalDepth(self):
+        return self.rigName == "natural"
+
+    def setRig(self, name):
+        """Depth style "natural" or "budget" (START_DEPTH), live. Each keeps its own Depth %."""
+        if name not in START_DEPTH or not self.textureMode():
+            return
+        self._rigDepth[self.rigName] = self.depthPercent
+        self.rigName = name
+        self.depthPercent = self._rigDepth[name]
+        if self.vp is not None:
+            self.vp.set_rig(name == "natural")
+        self.setDepthPercent(self.depthPercent)
+
+    def viewportFit(self, vp, cam):
+        """(glass distance, content range) for the depth style in use."""
+        if self.naturalDepth():
+            fit = None
+            try:
+                fit = vp.subject_fit(cam)
+            except Exception:
+                if not self._subjectFailed:  # once: this runs every tick
+                    self._subjectFailed = True
+                    logging.exception("DisplayXR: could not sample the scene; the screen plane uses its bounds")
+            if fit:
+                g = fit[0] if self.autoScreenPlane else cam.GetDistance()
+                return g * (1.0 + self.planePercent / 100.0), fit[1:]
+        content = vp.content_depth(cam)
+        return self.viewportGlass(cam, content), content
+
     def viewportGlass(self, cam, content):
         """Glass distance (mm from Slicer's camera): with "Keep depth comfortable",
         a quarter of the way into the visible content (the behind budget is 3x the
@@ -666,8 +731,8 @@ class DisplayXRLogic(ScriptedLoadableModuleLogic):
             return
         try:
             cam = self.referenceCamera()
-            content = vp.content_depth(cam)
-            vp.set_camera(cam, self.viewportGlass(cam, content), content)
+            glass, content = self.viewportFit(vp, cam)
+            vp.set_camera(cam, glass, content)
             vp.tick(cam)
             self._vpChecks += 1
             if self._vpChecks % 15 == 0:
@@ -734,7 +799,7 @@ class DisplayXRLogic(ScriptedLoadableModuleLogic):
             self._notify()
 
     def setDepthPercent(self, value):
-        self.depthPercent = float(value)
+        self.depthPercent = min(float(value), 100.0) if self.naturalDepth() else float(value)
         if self.vp is not None:
             self.vp.set_depth(self.depthPercent / 100.0)
         self._applyDepth()

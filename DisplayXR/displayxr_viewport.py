@@ -27,21 +27,28 @@ BIN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bin")
 BINDING = "displayxr_host.py"
 
 dxrh = None   # the host library's Python binding, loaded from bin/ with the DLLs
+dxrvtk = None  # displayxr_vtk.py: where the glass goes, loaded the same way
 _libs = None
 
 
 def available():
     """True if the host library is in bin/ (native/build.bat)."""
     return all(os.path.exists(os.path.join(BIN, n))
-               for n in (BINDING, "displayxr_host.dll", "displayxr_host_gl.dll", "openxr_loader.dll"))
+               for n in (BINDING, "displayxr_vtk.py", "displayxr_host.dll", "displayxr_host_gl.dll", "openxr_loader.dll"))
+
+
+def _module(name, filename):
+    spec = importlib.util.spec_from_file_location(name, os.path.join(BIN, filename))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def _load():
-    global dxrh, _libs
+    global dxrh, dxrvtk, _libs
     if _libs is None:
-        spec = importlib.util.spec_from_file_location("displayxr_host", os.path.join(BIN, BINDING))
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        dxrvtk = _module("displayxr_vtk", "displayxr_vtk.py")
+        module = _module("displayxr_host", BINDING)
         _libs = module.load(BIN, name="3D Slicer", app_id="displayxr-slicer",
                             window_class="DisplayXR_Slicer_3D")
         dxrh = module
@@ -123,6 +130,7 @@ class ViewportSession:
 
     def __init__(self, view, main_hwnd, rect_fn):
         self.host, self.gl = _load()
+        self.subject = dxrvtk.Subject()
         self.view = view
         self.main_hwnd = main_hwnd
         self.rect_fn = rect_fn          # () -> (x, y, w, h) of the 3D view, main-window client px
@@ -199,6 +207,21 @@ class ViewportSession:
         wr.SetInputData(img)
         wr.Write()
         return True
+
+    def set_rig(self, natural):
+        """Natural depth (display rig) or the fixed depth budget; live."""
+        self.host.dxrh_set_rig(dxrh.RIG_DISPLAY if natural else dxrh.RIG_BUDGET)
+
+    def depth_limits(self):
+        """(front, behind) comfort limits as fractions of the panel width, or None."""
+        f, b = ctypes.c_float(), ctypes.c_float()
+        if self.host.dxrh_depth_limits(ctypes.byref(f), ctypes.byref(b)):
+            return f.value / 100.0, b.value / 100.0
+        return None
+
+    def subject_fit(self, cam):
+        """(glass, near, far) from what is drawn, for natural depth, or None."""
+        return self.subject.fit(self._main_renderer(), cam)
 
     def depth(self):
         d = dxrh.DepthInfo()
