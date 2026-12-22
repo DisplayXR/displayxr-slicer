@@ -136,6 +136,7 @@ class ViewportSession:
         # DXR_HOST_FULL_EYES=1: draw everything at full size, to compare the cost.
         self.lean = os.environ.get("DXR_HOST_FULL_EYES") != "1"
         self.woven = False             # the last render was covered by the woven image
+        self._swap_signal, self._swap_widget, self._present_kind, self.reports = False, None, 3, 0
         self._volumes = None
         self.view = view
         self.main_hwnd = main_hwnd
@@ -161,10 +162,12 @@ class ViewportSession:
         if self.host.dxrh_start_in_viewport(ctypes.c_void_p(self.main_hwnd), x, y, w, h) != 0:
             return self.status()
         self._observe()
+        self._watch_swap()
         return None
 
     def stop(self):
         self.host.dxrh_stop()
+        self._unwatch_swap()
         self.woven = False
         if self._volumes is not None:
             self._volumes.release()
@@ -263,6 +266,32 @@ class ViewportSession:
 
     def _covered(self):
         return self.lean and self.woven and not self._in_eyes
+
+    # Present report: tell the runtime when a woven frame was shown, so the display
+    # predicts the eyes over the real delay. Best time: Qt's swap of the 3D view.
+    def _watch_swap(self):
+        self._swap_signal = False
+        try:
+            self._swap_widget = self.view.VTKWidget()
+            self._swap_signal = bool(self._swap_widget.connect("frameSwapped()", self._swapped))
+        except Exception:
+            self._swap_widget = None
+        self._present_kind = dxrh.PRESENT_SWAP if self._swap_signal else dxrh.PRESENT_DRAW
+
+    def _unwatch_swap(self):
+        if self._swap_signal:
+            try:
+                self._swap_widget.disconnect("frameSwapped()", self._swapped)
+            except Exception:
+                pass
+        self._swap_signal = False
+
+    def _swapped(self):
+        if self.woven:
+            self._shown()
+
+    def _shown(self):
+        self.reports += self.gl.dxrh_gl_report_present(0, self._present_kind)
 
     def _on_end(self, *_):
         if not self._in_eyes:
@@ -378,3 +407,5 @@ class ViewportSession:
         self._last_pair_arrays = arrs
         self.pairs += 1
         self.rw.Render()  # Slicer's own camera; EndEvent draws the woven frame
+        if not self._swap_signal:
+            self._shown()
