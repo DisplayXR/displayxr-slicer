@@ -22,8 +22,9 @@ rendering at Depth 100 %, inside the 0.14 % / 0.42 % budget; ~28 eye pairs/s).
 
 1. Install 3D Slicer: `winget install Kitware.Slicer`, and the DisplayXR runtime
    (v2.55 or later).
-2. Build the native part once: `native\build.bat` (VS 2022 x64 C++). It writes
-   `DisplayXR\bin\` (the host core and the GL presenter).
+2. Build the native part once: `native\build.bat` (git and VS 2022 x64 C++). It gets
+   the [DisplayXR host library](https://github.com/DisplayXR/displayxr-host)
+   and writes it to `DisplayXR\bin\`.
 3. Run `Launch-Slicer-DisplayXR.cmd`. It opens the **DisplayXR 3D** module in the
    medical layout (3D left, axial / coronal / sagittal right).
 4. Load data (or *Load sample: CT chest*), then **Start 3D**. The status reads
@@ -39,8 +40,8 @@ only with the unreleased hosted-window embed #2332).
 | | |
 |---|---|
 | Eyes | Two off-axis `vtkCamera`s rendered by Slicer's own renderer in the 3D view (no OpenXR render window, no SlicerVirtualReality). Each eye's projection is pinned to the runtime's eye tangents. |
-| Session | `native/core`: the app-neutral host core shared with the MotionBuilder, Nuke and Houdini adapters (`dxrh_*` C API), built with Slicer's identity. It runs the OpenXR session on its own thread with `XR_DXR_win32_window_binding` v9 (texture target: Slicer's main window + the 3D view's rect), the true-geometry rig and the comfort budget. |
-| Draw-back | `native/gl_present.cpp`: in the last `vtkRenderer`'s EndEvent, the woven shared D3D11 texture is blitted into the 3D view through WGL_NV_DX_interop2, one texel per pixel (VTK's core-profile context, so a framebuffer blit). Skipped whenever the view and the published rect disagree in size. |
+| Session | The [DisplayXR host library](https://github.com/DisplayXR/displayxr-host) (`dxrh_*` C API), shared with the other desktop app adapters. It runs the OpenXR session on its own thread with `XR_DXR_win32_window_binding` v9 (texture target: Slicer's main window + the 3D view's rect), the true-geometry rig and the comfort budget. |
+| Draw-back | The library's `displayxr_host_gl.dll`: in the last `vtkRenderer`'s EndEvent, the woven shared D3D11 texture is blitted into the 3D view through WGL_NV_DX_interop2, one texel per pixel (VTK's core-profile context, so a framebuffer blit). Skipped whenever the view and the published rect disagree in size. |
 | Camera | Slicer's 3D camera is the only camera: its pose, view angle and content depth go to the core every frame; mouse and gamepad move it as usual. The core keeps Slicer's framing (pull-back along the view axis, #2422). |
 | Depth | Glass a quarter of the way into the visible content ("Keep depth comfortable"), the core fits the eye separation to the budget (0.14 % front / 0.42 % behind of panel width); Depth − / + / Reset in 25 % steps and the Depth slider (above 100 % is an explicit opt-in); Screen plane moves the glass. |
 | Display values | Panel size and nominal viewing distance from the runtime's display info; the comfort budget is a constant until display info carries it (#2388). |

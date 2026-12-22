@@ -6,7 +6,7 @@ style through ViewAngle + WindowCenter), the host core (bin/displayxr_host.dll,
 the app-neutral core shared with the MotionBuilder / Nuke / Houdini adapters)
 hands them to the runtime through XR_DXR_win32_window_binding v9 (runtime
 v2.55+), and the woven frame is drawn back into the 3D view by
-bin/displayxr_slicer_gl.dll in the last vtkRenderer's EndEvent. Nothing covers
+bin/displayxr_host_gl.dll in the last vtkRenderer's EndEvent. Nothing covers
 Slicer: its menus, markups and mouse stay its own.
 
 Per tick:
@@ -17,60 +17,34 @@ Per tick:
 """
 
 import ctypes
+import importlib.util
 import math
 import os
 
 import vtk
 
 BIN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bin")
-HOST_DLL = "displayxr_host.dll"
-GL_DLL = "displayxr_slicer_gl.dll"
+BINDING = "displayxr_host.py"
 
-
-class _Pose(ctypes.Structure):
-    _fields_ = [(n, ctypes.c_float) for n in ("px", "py", "pz", "qx", "qy", "qz", "qw")]
-
-
-class _Camera(ctypes.Structure):
-    _fields_ = [("pose", _Pose), ("vertical_fov", ctypes.c_float), ("glass_distance", ctypes.c_float),
-                ("near_z", ctypes.c_float), ("far_z", ctypes.c_float)]
-
-
-class _Eye(ctypes.Structure):
-    _fields_ = [("pose", _Pose)] + [(n, ctypes.c_float) for n in
-                                    ("angle_left", "angle_right", "angle_up", "angle_down")]
-
-
-class _DepthInfo(ctypes.Structure):
-    _fields_ = [(n, ctypes.c_float) for n in ("strength", "glass", "front_pct", "behind_pct", "ipd_factor")]
-
-
+dxrh = None   # the host library's Python binding, loaded from bin/ with the DLLs
 _libs = None
 
 
 def available():
-    return os.path.exists(os.path.join(BIN, HOST_DLL)) and os.path.exists(os.path.join(BIN, GL_DLL))
+    """True if the host library is in bin/ (native/build.bat)."""
+    return all(os.path.exists(os.path.join(BIN, n))
+               for n in (BINDING, "displayxr_host.dll", "displayxr_host_gl.dll", "openxr_loader.dll"))
 
 
 def _load():
-    global _libs
+    global dxrh, _libs
     if _libs is None:
-        os.add_dll_directory(BIN)
-        host = ctypes.CDLL(os.path.join(BIN, HOST_DLL))
-        gl = ctypes.CDLL(os.path.join(BIN, GL_DLL))
-        host.dxrh_start_in_viewport.argtypes = [ctypes.c_void_p] + [ctypes.c_int] * 4
-        host.dxrh_set_target.argtypes = [ctypes.c_void_p] + [ctypes.c_int] * 4
-        host.dxrh_set_camera.argtypes = [ctypes.POINTER(_Camera)]
-        host.dxrh_set_depth.argtypes = [ctypes.c_float, ctypes.c_int]
-        host.dxrh_get_depth.argtypes = [ctypes.POINTER(_DepthInfo)]
-        host.dxrh_get_eyes.argtypes = [ctypes.POINTER(_Eye * 2), ctypes.POINTER(ctypes.c_uint32)]
-        host.dxrh_render_size.argtypes = [ctypes.POINTER(ctypes.c_int)] * 2
-        host.dxrh_submit_rgba8.argtypes = [ctypes.c_void_p, ctypes.c_void_p] + [ctypes.c_int] * 3 + [ctypes.c_uint32]
-        host.dxrh_status.argtypes = [ctypes.c_char_p, ctypes.c_int]
-        host.dxrh_texture_info.argtypes = [ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_int),
-                                           ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_uint64)]
-        gl.dxs_info.argtypes = [ctypes.c_char_p, ctypes.c_int]
-        _libs = (host, gl)
+        spec = importlib.util.spec_from_file_location("displayxr_host", os.path.join(BIN, BINDING))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _libs = module.load(BIN, name="3D Slicer", app_id="displayxr-slicer",
+                            window_class="DisplayXR_Slicer_3D")
+        dxrh = module
     return _libs
 
 
@@ -196,11 +170,11 @@ class ViewportSession:
 
     def gl_info(self):
         buf = ctypes.create_string_buffer(512)
-        self.gl.dxs_info(buf, 512)
+        self.gl.dxrh_gl_info(buf, 512)
         return buf.value.decode("utf-8", "replace")
 
     def drawn(self):
-        return self.gl.dxs_drawn()
+        return self.gl.dxrh_gl_drawn()
 
     def texture_state(self):
         h, w, hh, f = ctypes.c_void_p(), ctypes.c_int(), ctypes.c_int(), ctypes.c_uint64()
@@ -227,7 +201,7 @@ class ViewportSession:
         return True
 
     def depth(self):
-        d = _DepthInfo()
+        d = dxrh.DepthInfo()
         self.host.dxrh_get_depth(ctypes.byref(d))
         return d
 
@@ -254,7 +228,7 @@ class ViewportSession:
 
     def _on_end(self, *_):
         if not self._in_eyes:
-            self.gl.dxs_present()
+            self.gl.dxrh_gl_present()
 
     def content_depth(self, cam):
         """Nearest/farthest visible content along the view direction (mm), or None."""
@@ -279,8 +253,8 @@ class ViewportSession:
         vtk.vtkMath.Normalize(up)
         q = _quat_from_axes(right, up, [-d for d in dop])
         pos = cam.GetPosition()
-        c = _Camera()
-        c.pose = _Pose(pos[0], pos[1], pos[2], *q)
+        c = dxrh.Camera()
+        c.pose = dxrh.Pose(pos[0], pos[1], pos[2], *q)
         c.vertical_fov = math.radians(cam.GetViewAngle())
         c.glass_distance = glass
         if content:
@@ -295,7 +269,7 @@ class ViewportSession:
         if rect != self.target and rect[2] > 0 and rect[3] > 0:
             self.target = rect
             self.host.dxrh_set_target(ctypes.c_void_p(self.main_hwnd), *rect)
-        eyes = (_Eye * 2)()
+        eyes = (dxrh.Eye * 2)()
         serial = ctypes.c_uint32()
         if not self.host.dxrh_get_eyes(ctypes.byref(eyes), ctypes.byref(serial)):
             return False
