@@ -136,7 +136,7 @@ class ViewportSession:
         # DXR_HOST_FULL_EYES=1: draw everything at full size, to compare the cost.
         self.lean = os.environ.get("DXR_HOST_FULL_EYES") != "1"
         self.woven = False             # the last render was covered by the woven image
-        self.show_now = os.environ.get("DXR_HOST_SHOW") != "0"
+        self.show_now = os.environ.get("DXR_HOST_SHOW") == "1"  # off until someone has looked
         self._swap_signal, self._swap_widget, self._present_kind, self.reports = False, None, 3, 0
         self._volumes = None
         self.view = view
@@ -297,7 +297,7 @@ class ViewportSession:
     def _show(self):
         """Make Qt put the frame on the screen now. Left alone, Qt shows the view only when
         its own repaint comes up between our ticks: 10 times a second, measured, while 17
-        eye pairs a second were drawn. DXR_HOST_SHOW=0 gives that old behaviour."""
+        eye pairs a second were drawn. On with DXR_HOST_SHOW=1."""
         if self.show_now and self._swap_widget is not None:
             self._swap_widget.repaint()
 
