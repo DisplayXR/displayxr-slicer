@@ -136,6 +136,7 @@ class ViewportSession:
         # DXR_HOST_FULL_EYES=1: draw everything at full size, to compare the cost.
         self.lean = os.environ.get("DXR_HOST_FULL_EYES") != "1"
         self.woven = False             # the last render was covered by the woven image
+        self.show_now = os.environ.get("DXR_HOST_SHOW") != "0"
         self._swap_signal, self._swap_widget, self._present_kind, self.reports = False, None, 3, 0
         self._volumes = None
         self.view = view
@@ -293,6 +294,13 @@ class ViewportSession:
     def _shown(self):
         self.reports += self.gl.dxrh_gl_report_present(0, self._present_kind)
 
+    def _show(self):
+        """Make Qt put the frame on the screen now. Left alone, Qt shows the view only when
+        its own repaint comes up between our ticks: 10 times a second, measured, while 17
+        eye pairs a second were drawn. DXR_HOST_SHOW=0 gives that old behaviour."""
+        if self.show_now and self._swap_widget is not None:
+            self._swap_widget.repaint()
+
     def _on_end(self, *_):
         if not self._in_eyes:
             self.woven = self.gl.dxrh_gl_present() == 1
@@ -407,5 +415,6 @@ class ViewportSession:
         self._last_pair_arrays = arrs
         self.pairs += 1
         self.rw.Render()  # Slicer's own camera; EndEvent draws the woven frame
+        self._show()
         if not self._swap_signal:
             self._shown()
