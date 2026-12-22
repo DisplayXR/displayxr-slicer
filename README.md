@@ -40,14 +40,15 @@ only with the unreleased hosted-window embed #2332).
 | | |
 |---|---|
 | Eyes | Two off-axis `vtkCamera`s rendered by Slicer's own renderer in the 3D view (no OpenXR render window, no SlicerVirtualReality). Each eye's projection is pinned to the runtime's eye tangents. |
-| Session | The [DisplayXR host library](https://github.com/DisplayXR/displayxr-host) (`dxrh_*` C API), shared with the other desktop app adapters. It runs the OpenXR session on its own thread with `XR_DXR_win32_window_binding` v9 (texture target: Slicer's main window + the 3D view's rect), the true-geometry rig and the comfort budget. |
+| Session | The [DisplayXR host library](https://github.com/DisplayXR/displayxr-host) (`dxrh_*` C API), shared with the other desktop app adapters. It runs the OpenXR session on its own thread with `XR_DXR_win32_window_binding` v9 (texture target: Slicer's main window + the 3D view's rect), and the view rig. |
 | Draw-back | The library's `displayxr_host_gl.dll`: in the last `vtkRenderer`'s EndEvent, the woven shared D3D11 texture is blitted into the 3D view through WGL_NV_DX_interop2, one texel per pixel (VTK's core-profile context, so a framebuffer blit). Skipped whenever the view and the published rect disagree in size. |
 | Camera | Slicer's 3D camera is the only camera: its pose, view angle and content depth go to the core every frame; mouse and gamepad move it as usual. The core keeps Slicer's framing (pull-back along the view axis, #2422). |
-| Depth | Glass a quarter of the way into the visible content ("Keep depth comfortable"), the core fits the eye separation to the budget (0.14 % front / 0.42 % behind of panel width); Depth − / + / Reset in 25 % steps and the Depth slider (above 100 % is an explicit opt-in); Screen plane moves the glass. |
+| Natural depth (default) | A display rig: the 3D view is a window into the scene. The glass sits a third of the way into the anatomy's range of distances from the camera (5th to 95th percentile of the voxels and vertices that are drawn). Depth 100 % is real proportions and scales stereo and look-around together; it starts at 60 %. The panel says "Strong depth" past 0.55 diopters in front of the glass or 0.65 behind. **Not checked by a person on the 3D panel yet.** |
+| Fixed depth budget | **Natural depth** off, or `DXR_SLICER_RIG=budget` at start; much shallower. Glass a quarter of the way into the visible content ("Keep depth comfortable"), the core fits the eye separation to the budget (0.14 % front / 0.42 % behind of panel width); Depth − / + / Reset in 25 % steps and the Depth slider (above 100 % is an explicit opt-in); Screen plane moves the glass. |
 | Display values | Panel size and nominal viewing distance from the runtime's display info; the comfort budget is a constant until display info carries it (#2388). |
 
 Measured (`tests/test_viewport.py`, sim-display, CT chest): VTK's eye projections
-match the core's eyes to 0.001 px; disparity −0.140 % / +0.342 % of panel width at
+match the core's eyes to 0.001 px; with the fixed budget, disparity −0.140 % / +0.342 % of panel width at
 the nearest / farthest content (budget −0.14 % / +0.42 %), 0 on the glass; Depth 50 %
 halves it. Rates on this PC (RTX 5070 Ti, 3D view 1689×1815): ~28 eye pairs/s on the
 Leia panel. With LeiaSR 1.38 the runtime uses its anchor fallback (state 0x2);
