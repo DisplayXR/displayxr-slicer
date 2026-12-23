@@ -135,6 +135,9 @@ class ViewportSession:
         self.subject = dxrvtk.Subject()
         # DXR_HOST_FULL_EYES=1: draw everything at full size, to compare the cost.
         self.lean = os.environ.get("DXR_HOST_FULL_EYES") != "1"
+        # DXR_HOST_OVER=1: the runtime shows the 3D itself, in a window of the host library
+        # over the 3D view, at the display's rate. Slicer then only draws the eyes.
+        self.over = os.environ.get("DXR_HOST_OVER") == "1"
         self.woven = False             # the last render was covered by the woven image
         self._volumes = None
         self.view = view
@@ -158,9 +161,11 @@ class ViewportSession:
     def start(self):
         x, y, w, h = self.rect_fn()
         self.target = (x, y, w, h)
-        if self.host.dxrh_start_in_viewport(ctypes.c_void_p(self.main_hwnd), x, y, w, h) != 0:
+        start = self.host.dxrh_start_over_viewport if self.over else self.host.dxrh_start_in_viewport
+        if start(ctypes.c_void_p(self.main_hwnd), x, y, w, h) != 0:
             return self.status()
-        self._observe()
+        if not self.over:
+            self._observe()
         return None
 
     def stop(self):
@@ -303,11 +308,12 @@ class ViewportSession:
     def tick(self, slicer_cam):
         """Publish the target, render a new eye pair if the core has new eyes,
         and redraw the view (which draws the woven frame). True if rendered."""
-        rect = self.place.origin(*self.rect_fn())
+        # Over mode: the runtime knows where its own window is; nothing to measure.
+        rect = tuple(self.rect_fn()) if self.over else self.place.origin(*self.rect_fn())
         if rect != self.target and rect[2] > 0 and rect[3] > 0:
             self.target = rect
             self.host.dxrh_set_target(ctypes.c_void_p(self.main_hwnd), *rect)
-        if self.woven and self.place.hold():
+        if not self.over and self.woven and self.place.hold():
             return False
         eyes = (dxrh.Eye * 2)()
         serial = ctypes.c_uint32()
@@ -377,4 +383,6 @@ class ViewportSession:
         self.last_pair = imgs  # bottom row first, as VTK reads them back
         self._last_pair_arrays = arrs
         self.pairs += 1
+        if self.over:
+            return  # the view is covered; drawing it again would only cost time
         self.rw.Render()  # Slicer's own camera; EndEvent draws the woven frame
