@@ -7,23 +7,26 @@ view, so nothing covers Slicer's menus, markups or mouse. **Full panel** shows t
 3D view alone on the whole panel. Rotate, pan and zoom with the mouse as usual.
 The slice views stay 2D beside it.
 
-**Seated check, 2026-10-28: Pass** (Leia SR panel; 3D Slicer 5.12.4; installed
-DisplayXR runtime v2.55.0 + Leia plug-in 2.18.3; default launcher; CT chest volume
-rendering at Depth 100 %, inside the 0.14 % / 0.42 % budget; ~28 eye pairs/s).
+**Seated check, 2026-12-21: Pass** (Leia SR panel; 3D Slicer 5.12.4; installed
+DisplayXR runtime v2.76.9 + Leia plug-in 2.31.8; default launcher; CT chest volume
+rendering with natural depth; about 20 eye pairs/s while turning). The earlier check
+of 2026-10-28 (runtime v2.55.0, fixed depth budget) also passed.
 
 > **Preview release (v0.x). Research use only, not for diagnosis.** Research and
-> demonstration software; not a medical device. The module will move onto the shared
-> DisplayXR host library in a later release. Install it on an R&D workstation, not on a
+> demonstration software; not a medical device. Install it on an R&D workstation, not on a
 > clinical unit, and leave any workstation that runs a vendor's clinical 3D viewer on its
-> shipped software. Tested on a newer Leia SR runtime; older Leia SR versions are being
-> checked.
+> shipped software. Tested on a recent Leia SR runtime only.
 
 ## Quick start (Windows)
 
 1. Install 3D Slicer: `winget install Kitware.Slicer`, and the DisplayXR runtime
    (v2.55 or later).
-2. Build the native part once: `native\build.bat` (git and VS 2022 x64 C++). It gets
-   the [DisplayXR host library](https://github.com/DisplayXR/displayxr-host)
+2. Get the files. Either download `displayxr-slicer-<version>-win64.zip` from the
+   [releases](https://github.com/DisplayXR/displayxr-slicer/releases) and unpack it
+   (the native part is in it, prebuilt, in `DisplayXR\bin\`; the DLLs are not
+   code-signed). Or clone this repository and build the native part once:
+   `native\build.bat` (git and VS 2022 x64 C++). It gets the
+   [DisplayXR host library](https://github.com/DisplayXR/displayxr-host)
    and writes it to `DisplayXR\bin\`.
 3. Run `Launch-Slicer-DisplayXR.cmd`. It opens the **DisplayXR 3D** module in the
    medical layout (3D left, axial / coronal / sagittal right).
@@ -124,7 +127,7 @@ budget).
 
 | OS | Status |
 |---|---|
-| Windows 11 (Leia SR) | Seated-verified 2026-10-28 in Slicer's own 3D view: Slicer 5.12.4, DisplayXR v2.55.0 (installed), Leia plug-in 2.18.3. Overlay path tested 2026-10-24 (SlicerVirtualReality c9179ed, DisplayXR 2.53 dev). |
+| Windows 11 (Leia SR) | Seated-verified 2026-12-21 in Slicer's own 3D view: Slicer 5.12.4, DisplayXR v2.76.9 (installed), Leia plug-in 2.31.8 (and 2026-10-28 on v2.55.0 with Leia plug-in 2.18.3). Overlay path tested 2026-10-24 (SlicerVirtualReality c9179ed, DisplayXR 2.53 dev). |
 | Linux | Blocked: Slicer renders OpenGL; DisplayXR on Linux is Vulkan-only and has no Leia SR plug-in yet. |
 | macOS | Untested: no Leia SR plug-in on macOS; DisplayXR has an OpenGL path there (sim-display only). |
 
